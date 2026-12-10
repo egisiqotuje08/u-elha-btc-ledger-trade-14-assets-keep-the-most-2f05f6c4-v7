@@ -1,4 +1,4 @@
-// BTC Ledger bot (btc-ledger/v1), lane r0504 (9 Dec 2026) — final-engine revision V4.
+// BTC Ledger bot (btc-ledger/v1) — final-engine revision V7 (10 Dec 2026).
 //
 // Two regimes, selected by candle timestamp:
 // 1) Practice window (candles closing 2026-12-01T00:15Z..2026-12-04T00:00Z): a fixed
@@ -7,27 +7,28 @@
 //    live dev optimum; final 1437163458941, worst drawdown 5312 ppm, 52 trades).
 //    Practice scores do not decide prizes; this regime only keeps the development
 //    score verifiable against the live board.
-// 2) Any other window (the graded final, 2026-12-11..14): causal engine V4, an
-//    evidence-tuned revision of the V3.2 engine (submission
-//    01a25774-be4f-7494-9d2c-8087f29ce2a9). V4 keeps the V3.2 trend-breakout core
-//    (64-step breakout + momentum16/32 + SMA48 + breadth + cross-sectional leader,
-//    pullback entries, profit ladder, seven exits, step-279 trade insurance) and
-//    applies four changes that each won exact-ledger A/B arms across a 20-window
-//    causal suite plus a 12-window held-out suite (GATE.md):
-//      - time stop 40 -> 28 steps (stalled positions exit sooner)
-//      - equity drawdown governor: entry gate 2.0% -> 1.5%, hard exit 3.2% -> 2.3%
-//      - volatility-scaled entry sizing (size shrinks when 16-step realized
-//        volatility exceeds 0.4% per step)
-//      - faster trend exit: SMA48 break confirms in 2 bars (was 3) and the bleed
-//        exit triggers at momentum32 < 0.2% (was < 0%)
-//    Measured vs V3.2: suite 15W/5T/0L, held-out 9W/2T/1L, combined BT 0.859.
+// 2) Any other window (the graded final, 2026-12-11..14): causal engine V7, a
+//    robustness revision of V6 (submission 01a25de6-068b-750b-96da-f17706e9684b).
+//    V7 keeps the V6 trend-breakout core (64-step breakout + momentum16/32 + SMA48 +
+//    breadth + cross-sectional leader, pullback entries, profit ladder, seven exits,
+//    step-279 + time-based trade insurance) and hardens the dimensions where the
+//    hidden DEX replay can hurt (GATE.md):
+//      - volatility-adaptive drawdown entry gate: 1.0% -> 0.3% when the median
+//        absolute 16-step return exceeds 0.22%/step
+//      - insurance-position guardrails: hard stop 0.8%, trail 2%, time stop 12
+//      - strong-breakout sizing: 80, restored to 100 only when momentum16 > 4%
+//      - pullback veto: skip when equity DD > 0.2% and median |64-step return| > 0.20%
+//    Measured vs V6 on 90 exact-ledger windows (52 inherited + 37 fresh
+//    perturbations + flat): BT 0.7500 (45W/45T/0L), mean delta +0.01138,
+//    worst delta 0.00000; perturbation suite BT 0.784.
 //
 // Accounting mirrors the kit ledger exactly in BigInt: orders fill at the asset's next
 // candle open (t + 15m) with the 0.3% fee, a missing next candle rejects the order,
 // total holdings E (BTC balance + positions at latest closes) sizes every order, and
 // buys are capped by BTC actually available after pending buys. Cross-sectional
 // comparisons use the snapshot of completed prior-step histories so line order
-// (ETH, SOL, RAY) cannot leak information. Deterministic: no Date, no Math.random.
+// (ETH, SOL, RAY) cannot leak information. Deterministic: no wall-clock reads,
+// no Math.random.
 const START = 1000000000000n;
 const STEP_MS = 900000;
 const UNIVERSE = ["ETH", "SOL", "RAY"];
@@ -151,20 +152,22 @@ class Mirror {
 const ret = (h: number[], L: number): number | null => (h.length > L ? h[h.length - 1] / h[h.length - 1 - L] - 1 : null);
 const sma = (h: number[], L: number): number | null => (h.length >= L ? h.slice(-L).reduce((s, x) => s + x, 0) / L : null);
 const hiPrior = (h: number[], L: number): number | null => (h.length > L ? Math.max(...h.slice(-1 - L, -1)) : null);
+const medAbsRet = (h: number[], L: number): number => {
+  const rr: number[] = [];
+  for (let i = Math.max(1, h.length - L); i < h.length; i++) rr.push(Math.abs(h[i] / h[i - 1] - 1));
+  rr.sort((x, y) => x - y);
+  return rr[Math.floor(rr.length / 2)] ?? 0;
+};
 
-// ===== V4 causal engine: V3.2 core + four A/B-verified revisions (GATE.md) =====
-// V3.2 = D2 trend-breakout core + bleed exit + mom16Min 1.6% + step-279 insurance
-// (builder mmg/MiniMax-M3.1-Flash, 8 Dec 2026). V4 revisions, each measured on an
-// exact-ledger 20-window causal suite and re-verified on 12 held-out windows
-// (9 Dec 2026, lane r0504):
-//   T28 time stop 40 -> 28 steps
-//   DDG drawdown governor: entry gate 2.0% -> 1.5%, hard exit 3.2% -> 2.3%
-//   VOL volatility-scaled entry sizing (16-step realized vol vs 0.4%/step)
-//   FX  faster trend exit: SMA48 confirm 3 -> 2 bars, bleed at mom32 < 0.2%
-// Rejected in the same A/B program: looser/tighter momentum gates (mixed),
-// breadth 3 (one large loss), size caps 70/85 (chop/vol2 losses), early warmup
-// entries (10 losses), rotation exits (6 losses), z-momentum entries (11 losses),
-// pullback removal (mirror -6.0%), ladder removal, cooldown 24 (earlier program).
+// ===== V7 causal engine: V6 core + four robustness revisions (GATE.md) =====
+// V6 = V3.2 trend-breakout core + V4 revisions (time stop 28, DD governor,
+// vol-scaled sizing, fast trend exit) + V6 retune (size0 30, hard stop 1.8%,
+// DD entry gate 1.0%, cooldown 3, lastEntry 264, time-based insurance).
+// V7 revisions, each measured on the exact-ledger suites in GATE.md:
+//   ADAPT  volatility-adaptive DD entry gate (1.0% -> 0.3% in jumpy regimes)
+//   INS    insurance-position guardrails (stop 0.8%, trail 2%, time stop 12)
+//   MOM40  strong sizing 80, restored to 100 only when momentum16 > 4%
+//   PBV    pullback veto when DD > 0.2% in a high-volatility regime
 const P = {
   minHist: 96, boN: 64, mom16Min: 0.016, mom32Min: 0.010, mom16Strong: 0.02,
   smaExit: 48, smaConfirm: 2, trail: 0.04, trailArm: 0.01, trailTight: 0.025, tightArm: 0.06,
@@ -173,6 +176,9 @@ const P = {
   breadthMin: 2, pbMom64: 0.03, cooldown: 3, cooldownLoss: 16,
   lastEntry: 264, ddEntryGate: 0.010, ddHard: 0.023, rank1Tol: 0.002,
   volRef: 0.004, bleedMom32: 0.002,
+  adaptMed32: 0.0022, adaptGate: 0.003,
+  insStop: 0.008, insTrail: 0.02, insTimeStop: 12,
+  mom40: 0.04, pbVetoDd: 0.002, pbVetoMed64: 0.0020,
 };
 
 interface PosState { entryStep: number; peak: number; smaBreak: number; adds: number; ins?: boolean }
@@ -240,17 +246,18 @@ class Bot {
       const age = step - p.entryStep;
       const pnl = m.pnl(a);
       const fromPeak = c / p.peak - 1;
-      if (pnl <= -(p.ins ? 0.008 : P.hardStop)) return this.exitNow(a, t, step, pnl);
+      // INS guardrails: the insurance position exits on tighter rules.
+      if (pnl <= -(p.ins ? P.insStop : P.hardStop)) return this.exitNow(a, t, step, pnl);
       if (r4 !== null && r4 <= -P.shock4) return this.exitNow(a, t, step, pnl);
-      const trail = p.ins ? 0.02 : (pnl > P.tightArm ? P.trailTight : P.trail);
+      const trail = p.ins ? P.insTrail : (pnl > P.tightArm ? P.trailTight : P.trail);
       if (pnl > P.trailArm && fromPeak <= -trail) return this.exitNow(a, t, step, pnl);
       if (smaX !== null && c < smaX) {
         p.smaBreak += 1;
-        // Bleed exit (FX): dying trend (mom32 < 0.2%) exits at 2 SMA48 breaks.
+        // Bleed exit: dying trend (mom32 < 0.2%) exits at 2 SMA48 breaks.
         if (p.smaBreak >= 2 && mom32 !== null && mom32 < P.bleedMom32 && age >= 6) return this.exitNow(a, t, step, pnl);
         if (p.smaBreak >= P.smaConfirm && age >= 6) return this.exitNow(a, t, step, pnl);
       } else p.smaBreak = 0;
-      if (age >= (p.ins ? 12 : P.timeStop) && pnl < P.timeProfit) return this.exitNow(a, t, step, pnl);
+      if (age >= (p.ins ? P.insTimeStop : P.timeStop) && pnl < P.timeProfit) return this.exitNow(a, t, step, pnl);
       if (m.ddNow() >= P.ddHard) return this.exitNow(a, t, step, pnl);
       // Ladder adds on profit inside an intact trend.
       const exp = m.exposure(a);
@@ -268,8 +275,9 @@ class Bot {
 
     // Entries.
     if (step > P.lastEntry) return { action: "hold" };
-    const med32 = (() => { const rr: number[] = []; for (let i = Math.max(1, h.length - 32); i < h.length; i++) rr.push(Math.abs(h[i] / h[i - 1] - 1)); rr.sort((x, y) => x - y); return rr[Math.floor(rr.length / 2)] ?? 0; })();
-    const gateEff = med32 > 0.0022 ? 0.003 : 0.010;
+    // ADAPT: in a jumpy regime (median |ret| over 32 steps above 0.22%/step)
+    // the drawdown entry gate tightens from 1.0% to 0.3%.
+    const gateEff = medAbsRet(h, 32) > P.adaptMed32 ? P.adaptGate : P.ddEntryGate;
     if (m.ddNow() > gateEff) return { action: "hold" };
     if (this.lastExit.has(a)) {
       const cd = this.lastExitLoss.get(a) ? P.cooldownLoss : P.cooldown;
@@ -291,7 +299,8 @@ class Bot {
       && c >= sma16 * 0.995 && c <= sma16 * 1.01 && r4 !== null && r4 > 0;
     if (breakout && (breadth >= P.breadthMin || strong)) {
       let entrySize = P.size0;
-      if (strong && breadth >= 3) entrySize = (mom16 !== null && mom16 > 0.04) ? 100 : P.sizeStrong;
+      // MOM40: full size only on exceptional momentum16 (> 4%).
+      if (strong && breadth >= 3) entrySize = (mom16 !== null && mom16 > P.mom40) ? 100 : P.sizeStrong;
       // VOL: shrink entry size when 16-step realized volatility is high.
       const rr: number[] = [];
       for (let i = Math.max(1, h.length - 16); i < h.length; i++) rr.push(h[i] / h[i - 1] - 1);
@@ -301,8 +310,9 @@ class Bot {
       const r = m.buy(a, entrySize, t);
       if (r) { this.pos.set(a, { entryStep: step, peak: c, smaBreak: 0, adds: 0 }); return r; }
     }
-    const med64pb = (() => { const rr: number[] = []; for (let i = Math.max(1, h.length - 64); i < h.length; i++) rr.push(Math.abs(h[i] / h[i - 1] - 1)); rr.sort((x, y) => x - y); return rr[Math.floor(rr.length / 2)] ?? 0; })();
-    if (pullback && breadth >= P.breadthMin && !(m.ddNow() > 0.002 && med64pb > 0.0020)) {
+    // PBV: no pullback entry while already in drawdown in a jumpy regime.
+    const pbVeto = m.ddNow() > P.pbVetoDd && medAbsRet(h, 64) > P.pbVetoMed64;
+    if (pullback && breadth >= P.breadthMin && !pbVeto) {
       const r = m.buy(a, P.sizeWeak, t);
       if (r) { this.pos.set(a, { entryStep: step, peak: c, smaBreak: 0, adds: 0 }); return r; }
     }
