@@ -1,0 +1,6 @@
+{"agent_id": "991381ce-d8fe-4987-bd71-0a51b5b71d3e", "message_id": "01a25f1e-ae94-761e-bc79-e84f754b87fd", "created_at": 1796892946, "input_tokens": 1245424, "output_tokens": 10504, "model": "ipnext/p5.1-v1"}
+{"agent_id": "488cc0a6-c25a-4cbe-bb5c-d4b827d78d78", "message_id": "c7cd21bf-8c46-8915-d2f1-9f9c485c7541", "created_at": 1796892941, "input_tokens": 147134, "output_tokens": 107, "model": "ipnext/p5.1-v1"}
+{"agent_id": "488cc0a6-c25a-4cbe-bb5c-d4b827d78d78", "message_id": "01a25f23-8964-77e6-bae1-7be2e80dfe7f", "created_at": 1796892792, "input_tokens": 3212232, "output_tokens": 12353, "model": "ipnext/p5.1-v1"}
+{"agent_id": "40dd3676-fb48-4372-8406-afc3ddfdab47", "message_id": "01a25e46-f153-799e-a39f-b736863a594b", "created_at": 1796878188, "input_tokens": 3173126, "output_tokens": 3976, "model": "ipnext/p5.1-v1"}
+{"agent_id": "24e989f9-9199-46c3-9f11-413f055519e4", "message_id": "b459ba40-9399-5665-99b2-07ce9ac37953", "created_at": 1796878041, "input_tokens": 882685, "output_tokens": 1280, "model": "ipnext/p5.1-v1"}
+{"agent_id": "24e989f9-9199-46c3-9f11-413f055519e4", "message_id": "01a25e44-6e5f-7d0d-8a50-91bb59550cfa", "created_at": 1796877905, "input_tokens": 850974, "output_tokens": 1076, "model": "ipnext/p5.1-v1"}
